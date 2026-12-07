@@ -8,10 +8,16 @@ export async function POST({ request, cookies }: any) {
   if (!user) return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
 
   const body = await request.json();
-  const { source_doc_id, source_doc_num, customer_id, pct, amount, label, issue_date, due_date } = body;
+  const { source_doc_id, source_doc_num, customer_id, pct, amount, label, issue_date, due_date, before_vat } = body;
+  // before_vat set = the installment was typed as a baht amount (before VAT) instead of a %
+  const byAmount = before_vat !== null && before_vat !== undefined && before_vat !== '';
+  const bvTyped = round2(Number(before_vat));
 
   if (!customer_id || !amount) {
     return new Response(JSON.stringify({ error: 'Missing required fields' }), { status: 400 });
+  }
+  if (byAmount && !(bvTyped > 0)) {
+    return new Response(JSON.stringify({ error: 'จำนวนเงินไม่ถูกต้อง' }), { status: 400 });
   }
 
   // Get IV document type id
@@ -50,7 +56,12 @@ export async function POST({ request, cookies }: any) {
   const { data: src } = source_doc_id
     ? await supabaseAdmin.from('documents').select('price_before_vat, credit_days, apply_vat, apply_wht').eq('id', source_doc_id).single()
     : { data: null as any };
-  if (src && pctNum > 0 && pctNum <= 100 && Number(src.price_before_vat) > 0) {
+  if (byAmount) {
+    if (src && bvTyped > round2(Number(src.price_before_vat)) + 0.004) {
+      return new Response(JSON.stringify({ error: 'จำนวนเงินเกินราคาก่อน VAT ของเอกสาร' }), { status: 400 });
+    }
+    beforeVat = bvTyped;
+  } else if (src && pctNum > 0 && pctNum <= 100 && Number(src.price_before_vat) > 0) {
     beforeVat = round2(Number(src.price_before_vat) * pctNum / 100);
   }
   // The invoice keeps the quotation's credit term; its due date counts from
@@ -62,7 +73,9 @@ export async function POST({ request, cookies }: any) {
   // and the same for the 3% withholding.
   const applyVat = src ? src.apply_vat !== false : true;
   const applyWht = src ? src.apply_wht !== false : true;
-  if (src && !applyVat && !(pctNum > 0 && pctNum <= 100 && Number(src.price_before_vat) > 0)) beforeVat = round2(amount);
+  if (src && !applyVat && !byAmount && !(pctNum > 0 && pctNum <= 100 && Number(src.price_before_vat) > 0)) beforeVat = round2(amount);
+  // How the installment is described on the invoice: "30%" or "฿30,000.00"
+  const part = byAmount ? '฿' + beforeVat.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : pct + '%';
   const vatAmt = vatOf(beforeVat, applyVat);
   const totalAmt = round2(beforeVat + vatAmt);
 
@@ -105,7 +118,7 @@ export async function POST({ request, cookies }: any) {
     .insert({
       document_id: doc.id,
       category_number: '1',
-      name_th: 'ใบแจ้งหนี้งวด ' + pct + '% จากเอกสาร ' + source_doc_num,
+      name_th: 'ใบแจ้งหนี้งวด ' + part + ' จากเอกสาร ' + source_doc_num,
       name_en: '',
       sort_order: 0,
     })
@@ -122,7 +135,7 @@ export async function POST({ request, cookies }: any) {
       category_id: cat.id,
       item_number: '1.1',
       item_code: '',
-      description_th: 'ชำระงวด ' + pct + '% — ' + label + ' (อ้างอิงเอกสาร ' + source_doc_num + ')',
+      description_th: 'ชำระงวด ' + part + ' — ' + label + ' (อ้างอิงเอกสาร ' + source_doc_num + ')',
       quantity: 1,
       unit_th: 'งวด',
       unit_price: beforeVat,
