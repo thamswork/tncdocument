@@ -418,7 +418,7 @@ const todayIso = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 1
 <script is:inline>
 (function(){
   var CUSTS = JSON.parse(decodeURIComponent(document.getElementById('__cu').dataset.v || '%5B%5D'));
-  var UNITS = ['งาน','ตร.ม.','เมตร','ชุด','ชิ้น','จุด','เส้น','ตู้','คู่','ลิตร','ใบ','แผ่น'];
+  var UNITS = ['งาน','ตร.ม.','เมตร','ชุด','ชิ้น','จุด','เส้น','ตู้','คู่','ลิตร','ใบ','แผ่น','เครื่อง','ท่อน','ตัว','แท่ง','ต้น','กล่อง','ถัง','บาน','ขั้น'];
   var cats = [], ibc = {}, cc = 0, ic = 0;
   var savedDoc = null, busy = false, dirty = false, typeCode = '', creditTouched = false;
   var $ = function(id){ return document.getElementById(id); };

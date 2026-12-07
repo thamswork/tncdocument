@@ -20,7 +20,7 @@ let _docTypesCache: any[] | null = null;
 export async function getJobs(search?: string) {
   let query = supabaseAdmin.from('jobs').select('id, name, description').order('name');
   if (search) query = query.ilike('name', '%'+search+'%');
-  const { data } = await query.limit(100);
+  const { data } = await query.limit(1000); // 71 jobs on 7 Dec 2026; 100 would soon hide jobs from the picker
   return data || [];
 }
 

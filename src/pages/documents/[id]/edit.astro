@@ -1,5 +1,5 @@
 ---
-import { getDocument, getDocumentTypes, getCustomers, saveDocument, statusInfo } from '../../../lib/documents';
+import { getDocument, getDocumentTypes, getCustomers, getJobs, saveDocument, statusInfo } from '../../../lib/documents';
 import { canEdit } from '../../../lib/auth';
 const user = Astro.locals.user;
 const { id } = Astro.params;
@@ -50,13 +50,17 @@ const isOpen = doc.status === 'draft' || doc.status === 'in_progress';
 const isPublished = doc.status === 'published';
 const st = statusInfo(doc.status);
 const job = doc.jobs || null;
+const jobId = doc.job_id || job?.id || '';
+// Job picker: same list as the new-document page; keep this document's job in it even if the list is capped
+const jobsRaw = await getJobs();
+const jobs = job && !jobsRaw.some((j: any) => j.id === jobId) ? [{ id: jobId, name: job.name }, ...jobsRaw] : jobsRaw;
 
 // Escape "<" so document text can never break out of the JSON <script> block.
 const dataJson = JSON.stringify({
   custs: custList.map((c: any) => ({ id: c.id, customer_code: c.customer_code, company_name: c.company_name, tax_id: c.tax_id, phone: c.phone, address: c.address, credit_days: c.credit_days ?? null })),
   categories: doc.categories || [],
   items: doc.items || [],
-  orig: { total: Number(doc.total_amount || 0), type: doc.document_type_id, customer: doc.customer_id },
+  orig: { total: Number(doc.total_amount || 0), type: doc.document_type_id, customer: doc.customer_id, job: jobId, jobName: job?.name || '' },
   origVat: doc.apply_vat !== false,
   isPublished,
 }).replace(/</g, '\\u003c');
@@ -145,6 +149,11 @@ const dataJson = JSON.stringify({
     /* Fields */
     .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 20px;}
     .fields .full{grid-column:1 / -1;}
+    .row{display:flex;gap:10px;align-items:center;}
+    .row .inp{flex:1;min-width:0;}
+    .subform{display:none;margin-top:12px;padding:14px;background:var(--bg);border-radius:10px;gap:12px;align-items:flex-end;flex-wrap:wrap;}
+    .subform.show{display:flex;}
+    .subform .field{flex:1;min-width:200px;}
     .field{display:flex;flex-direction:column;gap:6px;min-width:0;}
     .fhint{font-size:12px;color:var(--t3);line-height:1.5;}
     .fhint .linkbtn{font-size:12px;}
@@ -343,7 +352,7 @@ const dataJson = JSON.stringify({
           <span class={`pill ${st.cls}`}><span class="dot"></span>{st.label}</span>
         </div>
         <h1 class="h1">แก้ไขเอกสาร</h1>
-        {job && <div class="jobline">{job.name}</div>}
+        <div class="jobline" id="jobLine" style={job ? '' : 'display:none'}>{job ? job.name : ''}</div>
         <div class="seg" id="typeSeg" role="tablist">
           {types.map((t: any) => <button type="button" data-id={t.id} data-code={t.code} class={t.id === curType.id ? 'on' : ''}>{t.label}</button>)}
         </div>
@@ -399,6 +408,22 @@ const dataJson = JSON.stringify({
           <div class="card-h"><div class="card-t">รายละเอียดเอกสาร</div></div>
           <div class="card-b">
             <div class="fields">
+              <div class="field full">
+                <label for="jobSel">ชื่องาน</label>
+                <div class="row">
+                  <select class="inp" id="jobSel">
+                    <option value="">ไม่ระบุงาน</option>
+                    {jobs.map((j: any) => <option value={j.id} selected={j.id === jobId}>{j.name}</option>)}
+                  </select>
+                  <button type="button" class="btn" id="newJobBtn">สร้างงานใหม่</button>
+                </div>
+                <div class="subform" id="newJobForm">
+                  <div class="field"><label for="newJobName">ชื่องานใหม่</label><input type="text" class="inp" id="newJobName" placeholder="เช่น ติดตั้งระบบเสียง Central Westgate"/></div>
+                  <div class="field"><label for="newJobDesc">รายละเอียด (ไม่บังคับ)</label><input type="text" class="inp" id="newJobDesc"/></div>
+                  <button type="button" class="btn btn-dark" id="newJobSave">บันทึกงาน</button>
+                  <button type="button" class="btn" id="newJobCancel">ยกเลิก</button>
+                </div>
+              </div>
               <div class="field">
                 <label for="issueDate" id="issueLbl">วันที่ออก</label>
                 <input type="date" class="inp" id="issueDate" value={existingDoc.issue_date}/>
@@ -504,7 +529,7 @@ const dataJson = JSON.stringify({
 (function(){
   var D = JSON.parse(document.getElementById('editData').textContent);
   var CUSTS = D.custs;
-  var UNITS = ['งาน','ตร.ม.','เมตร','ชุด','ชิ้น','จุด','เส้น','ตู้','คู่','ลิตร','ใบ','แผ่น'];
+  var UNITS = ['งาน','ตร.ม.','เมตร','ชุด','ชิ้น','จุด','เส้น','ตู้','คู่','ลิตร','ใบ','แผ่น','เครื่อง','ท่อน','ตัว','แท่ง','ต้น','กล่อง','ถัง','บาน','ขั้น'];
   var cats = [], ibc = {}, cc = 0, ic = 0;
   var busy = false, dirty = false, boqModified = false, typeCode = '', lastSaved = null;
   var $ = function(id){ return document.getElementById(id); };
@@ -878,6 +903,31 @@ const dataJson = JSON.stringify({
     if (e.key === 'Enter' && el.getAttribute('data-f') === 'desc') { e.preventDefault(); ACT.addItem(el); }
   });
 
+  /* ── Job name ── */
+  function jobName() { var o = $('jobSel').selectedOptions[0]; return $('jobSel').value && o ? o.text : ''; }
+  function showJob() { var n = jobName(); $('jobLine').textContent = n; $('jobLine').style.display = n ? '' : 'none'; }
+  $('jobSel').addEventListener('change', function(){ showJob(); markDirty(); });
+  $('newJobBtn').addEventListener('click', function(){ $('newJobForm').classList.add('show'); $('newJobName').focus(); });
+  $('newJobCancel').addEventListener('click', function(){ $('newJobForm').classList.remove('show'); $('newJobName').value = ''; $('newJobDesc').value = ''; });
+  $('newJobSave').addEventListener('click', async function(){
+    var name = $('newJobName').value.trim();
+    if (!name) { toast('กรุณากรอกชื่องาน', true); $('newJobName').focus(); return; }
+    var btn = this; btn.disabled = true;
+    try {
+      var res = await fetch('/documents/api/create-job', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name: name, description: $('newJobDesc').value.trim() }) });
+      var data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'เกิดข้อผิดพลาด');
+      var opt = document.createElement('option');
+      opt.value = data.id; opt.text = data.name;
+      $('jobSel').appendChild(opt);
+      $('jobSel').value = data.id;
+      $('newJobCancel').click();
+      showJob(); markDirty();
+      toast('สร้างงานแล้ว กดบันทึกเพื่อใช้กับเอกสารนี้');
+    } catch (e) { toast(e.message, true); }
+    btn.disabled = false;
+  });
+
   /* ── Other inputs ── */
   $('dD').addEventListener('input', recalc);
   $('dT').addEventListener('input', recalc);
@@ -919,6 +969,7 @@ const dataJson = JSON.stringify({
     var docOut = {
         document_type_id: $('docType').value,
         customer_id: cid, status: 'draft', language: 'th',
+        job_id: $('jobSel').value || null,
         issue_date: $('issueDate').value,
         due_date: $('dueDate').value || null,
         reference_po: $('refPO').value || null,
@@ -984,6 +1035,7 @@ const dataJson = JSON.stringify({
     var pc = $('payCond').value.split('\n').map(function(l){ return l.trim(); }).filter(Boolean);
     var html = '<div class="kv"><span>ยอดรวมเดิม</span><span>' + baht(D.orig.total) + '</span></div>'
       + '<div class="kv"><span>ยอดรวมใหม่</span><span>' + baht(t.tot) + '</span></div>'
+      + (($('jobSel').value || '') !== (D.orig.job || '') ? '<div class="kv"><span>ชื่องาน</span><span>' + esc(jobName() || 'ไม่ระบุงาน') + '</span></div>' : '')
       + ($('applyVat').checked !== D.origVat ? '<div class="kv"><span>VAT 7%</span><span>' + ($('applyVat').checked ? 'เปลี่ยนเป็นคิด VAT' : 'เปลี่ยนเป็นไม่มี VAT') + '</span></div>' : '')
       + (t.wht ? '<div class="kv"><span>ยอดโอนสุทธิ</span><span>' + baht(t.net) + '</span></div>' : '')
       + '<div class="kv"><span>เงื่อนไขชำระเงิน</span><span>' + (pc.length ? esc(pc[0]) + (pc.length > 1 ? ' และอีก ' + (pc.length - 1) + ' งวด' : '') : '—') + '</span></div>';
